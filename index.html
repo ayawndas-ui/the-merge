@@ -32,6 +32,8 @@ p.lead{color:var(--soft);margin-top:6px}
 .planes{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .planes button b{display:block;font-weight:600}.planes button span{font-size:14px;color:var(--soft);line-height:1.25;display:block}
 #launch{width:100%;margin-top:18px}
+#nForm{flex:2 1 200px;flex-wrap:nowrap}#nForm button{text-align:center}#nCode{flex:1;min-width:0;font:inherit;color:inherit;background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:4px;padding:9px 12px;text-transform:uppercase}#nCode::placeholder{text-transform:none;color:var(--soft)}
+#nShow{font-size:40px;font-weight:700;letter-spacing:.14em;color:var(--amber);user-select:text}
 .foot{display:flex;gap:6px;margin-top:8px}.foot button{flex:1;text-align:center}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td{padding:4px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:right;font-weight:600}
@@ -62,6 +64,7 @@ kbd{font:inherit;font-weight:600;color:var(--amber);white-space:nowrap}
     <h2>Mode</h2><div class="row" id="mMode"></div>
     <div id="optSize"><h2>Team size</h2><div class="row" id="mSize"></div></div>
     <div id="optFoe"><h2>Opponent</h2><div class="planes" id="mFoe"></div></div>
+    <div id="optNet"><h2>Match code</h2><div class="row"><button id="nHost">Create a match</button><form id="nForm" class="row"><input id="nCode" aria-label="Match code" placeholder="Enter code" maxlength="8" autocomplete="off" spellcheck="false"><button>Join</button></form></div><p class="note" id="nStat" role="status"></p><p id="nShow" hidden></p></div>
     <h2>Your aircraft: WW2 props</h2><div class="planes" id="mProp"></div>
     <h2>Your aircraft: modern jets</h2><div class="planes" id="mJet"></div>
     <h2>Enemy skill</h2><div class="row" id="mDiff"></div>
@@ -71,7 +74,7 @@ kbd{font:inherit;font-weight:600;color:var(--amber);white-space:nowrap}
   <div class="col right"><h2 id="sName" style="margin-top:0;font-size:26px"></h2><p class="lead" id="sDesc" style="margin:0 0 10px"></p><table id="sTable"></table><button class="primary" id="launch">Take off</button></div>
 </div>
 
-<div class="modal" id="pause" hidden><div><h3>Paused</h3><div class="stack">
+<div class="modal" id="pause" hidden><div><h3 id="pTitle">Paused</h3><div class="stack">
   <button class="primary" id="pResume">Resume</button><button id="pRestart">Restart</button><button id="pHelp">Controls</button><button id="pMute">Sound: on</button><button id="pMenu">Back to hangar</button></div></div></div>
 
 <div class="modal" id="over" hidden><div><h3 id="oTitle"></h3><table id="oTable"></table><div class="stack">
@@ -418,6 +421,7 @@ function splash(pos) { for (let i = 0; i < 34; i++) smoke.emit(pos.x + rand(-6, 
 const key = {}, mouse = { dx: 0, dy: 0, x: 0, y: 0, fire: false };
 const GAME_KEYS = /^(Key[WASDQERTFGCXZVHPMU]|Space|Shift(Left|Right)|Control(Left|Right)|Tab|Escape)$/;
 addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;      // typing a match code
   if (state !== 'play') { if (!e.repeat) { if (e.code === 'KeyH' && !e.ctrlKey) toggleHelp(); else if (state === 'pause' && (e.code === 'KeyP' || e.code === 'Escape')) { $('help').hidden ? resume() : toggleHelp(); } else if (e.code === 'Escape' && !$('help').hidden) toggleHelp(); else if (e.code === 'KeyM' && !e.ctrlKey) setMute(!Sound.muted); } return; }
   if (GAME_KEYS.test(e.code)) e.preventDefault(); if (e.repeat) return; key[e.code] = true;
   const p = player, live = p && p.alive;
@@ -592,7 +596,8 @@ const missiles = Array.from({ length: 30 }, () => { const mesh = new Build().lof
 const flares = Array.from({ length: 160 }, () => ({ on: false, pos: new V3(), vel: new V3(), t: 0 }));
 function launch(p, target, kind) {
   const m = missiles.find(m => !m.on); if (!m) return null; p.side ^= 1;
-  Object.assign(m, { on: true, kind, owner: p, target, t: 0, flare: null, close: 1e9, trail: 0, tries: 0, guided: kind === 'ir' }); m.pos.set(p.side ? 5 : -5, -1.5, 0).applyQuaternion(p.q).add(p.pos); m.dir.copy(p.fwd); m.vel.copy(p.vel).addScaledVector(p.fwd, kind === 'ir' ? 25 : 60); m.mesh.visible = true; Sound.whoosh(m.pos); return m;
+  Object.assign(m, { on: true, kind, owner: p, target, t: 0, flare: null, close: 1e9, trail: 0, tries: 0, guided: kind === 'ir' }); m.pos.set(p.side ? 5 : -5, -1.5, 0).applyQuaternion(p.q).add(p.pos); m.dir.copy(p.fwd); m.vel.copy(p.vel).addScaledVector(p.fwd, kind === 'ir' ? 25 : 60); m.mesh.visible = true; Sound.whoosh(m.pos);
+  if (p === player) { m.id = ++net.ids; net.send({ k: 'l', id: m.id, kind, p: m.pos.toArray(), v: m.vel.toArray() }); } return m;
 }
 function fireStore(p) {
   if (p.mslT > 0) return; const s = p.spec;
@@ -609,11 +614,11 @@ function updateLock(p, dt) {
   p.lockT = p.seeing ? Math.min(p.lockT + dt, 2) : Math.max(0, p.lockT - dt * 2.5); p.locked = p.seeing && p.lockT > (p.ai ? 1.3 : 1.1);
 }
 function dropFlares(p) {
-  if (p.flareT > 0) return; if (p.flares <= 0) return p === player && note('No flares left'); p.flareT = .45; const n = Math.min(2, p.flares); p.flares -= n; Sound.flare(p.pos);
+  if (p.flareT > 0) return; if (p.flares <= 0) return p === player && note('No flares left'); p.flareT = .45; const n = Math.min(2, p.flares); p.flares -= n; Sound.flare(p.pos); if (p === player) net.send({ k: 'f' });
   let last = null; for (let i = 0; i < n; i++) { const f = flares.find(f => !f.on); if (!f) break; f.on = true; f.t = 0; f.pos.copy(p.pos); f.vel.copy(p.vel).multiplyScalar(.75).addScaledVector(p.right, i ? 32 : -32).addScaledVector(p.up, -28); last = f; }
   // Each salvo rolls once per missile: better odds with the burner off and when turning hard across its nose
-  for (const m of missiles) if (m.on && m.target === p && !m.flare && last) { const d = m.pos.distanceTo(p.pos); if (d > 2600) continue;
-    let c = .38; if (!p.spec.jet || p.throttle < .9) c += .16; if (Math.abs(m.dir.dot(p.fwd)) < .5) c += .16; if (p.n > 5) c += .1; c *= Math.pow(.6, m.tries = (m.tries || 0) + 1) / .6; if (Math.random() < c) { m.flare = last; if (p === player) note('Missile decoyed'); } }
+  for (const m of missiles) if (m.on && m.target === p && !m.flare && last && !m.owner.net) { const d = m.pos.distanceTo(p.pos); if (d > 2600) continue;
+    let c = .38; if (!p.spec.jet || p.throttle < .9) c += .16; if (Math.abs(m.dir.dot(p.fwd)) < .5) c += .16; if (p.n > 5) c += .1; c *= Math.pow(.6, m.tries = (m.tries || 0) + 1) / .6; if (Math.random() < c) { m.flare = last; if (p === player) note('Missile decoyed'); if (m.owner === player) net.send({ k: 'd', id: m.id }); } }
 }
 const R_ = new V3(), VR = new V3(), OM = new V3(), TM = new V3();
 function updateMissiles(dt) {
@@ -633,11 +638,11 @@ function updateMissiles(dt) {
     if (burn) fire.emit(m.pos.x, m.pos.y, m.pos.z, m.vel.x * .9, m.vel.y * .9, m.vel.z * .9, .06, 9, 4, 1, .75, .4, 1);
     // proximity fuse, swept along this step
     let hit = null, miss = 0; const fuse = ir ? 23 : 16;
-    for (const p of planes) { if (!p.alive || p.team === m.owner.team || m.t < .2) continue; R_.copy(p.pos).sub(m.pos); VR.copy(m.vel).sub(p.vel).multiplyScalar(dt); const t = clamp(R_.dot(VR) / Math.max(VR.lengthSq(), 1e-6), 0, 1); miss = R_.addScaledVector(VR, -t).length(); if (miss < 8 || (miss < fuse && t < 1)) { hit = p; break; } }      // burst at the closest approach
+    for (const p of planes) { if (!p.alive || p.team === m.owner.team || m.t < .2 || m.owner.net) continue; R_.copy(p.pos).sub(m.pos); VR.copy(m.vel).sub(p.vel).multiplyScalar(dt); const t = clamp(R_.dot(VR) / Math.max(VR.lengthSq(), 1e-6), 0, 1); miss = R_.addScaledVector(VR, -t).length(); if (miss < 8 || (miss < fuse && t < 1)) { hit = p; break; } }      // burst at the closest approach
     m.pos.addScaledVector(m.vel, dt); let end = !!hit;
-    if (hit) { if (ir) killPlane(hit, m.owner, 'missile'); else damage(hit, 115 * lerp(1, .45, sstep(8, fuse, miss)), m.owner, 'rocket', partNear(hit, m.pos)); }      // any missile hit is fatal
+    if (hit) { if (ir && hit.net) net.send({ k: 'k' }); else if (ir) killPlane(hit, m.owner, 'missile'); else damage(hit, 115 * lerp(1, .45, sstep(8, fuse, miss)), m.owner, 'rocket', partNear(hit, m.pos)); }      // any missile hit is fatal
     if (m.flare && m.pos.distanceTo(m.flare.pos) < 16) end = true; if (m.pos.y < floorH(m.pos.x, m.pos.z) || m.t > (ir ? 11 : 6) || (!burn && v < 190)) end = true;
-    if (end) { m.on = false; m.hit = !!hit; m.mesh.visible = false; explode(m.pos, null, hit ? .8 : .45); continue; }
+    if (end) { m.on = false; m.hit = !!hit; if (m.owner === player) net.send({ k: 'e', id: m.id }); m.mesh.visible = false; explode(m.pos, null, hit ? .8 : .45); continue; }
     m.mesh.position.copy(m.pos); m.mesh.quaternion.setFromUnitVectors(_v.set(0, 0, -1), m.dir);
   }
 }
@@ -655,7 +660,10 @@ function partHit(p, rx, ry, rz, dx, dy, dz) {
 }
 function partNear(p, pos) { H_.copy(pos).sub(p.pos).applyQuaternion(_q.copy(p.q).conjugate()); return Math.abs(H_.x) < 2 ? 'body' : H_.x > 0 ? 'right' : 'left'; }
 function damage(p, d, by, how, part) {
-  if (!p.alive || state === 'menu') return; if (p === player && by && by.ai) d *= game.diff.dmg; else if (by && by.ai && by.team === 0) d *= .8;
+  if (!p.alive || state === 'menu') return;
+  if (by && by.net && how !== 'collision' && !net.applying) return;      // online, the shooter decides what hit and each player keeps their own damage
+  if (p.net) { if (how !== 'collision') net.send({ k: 'h', d, part, how }); return; }
+  if (p === player && by && by.ai) d *= game.diff.dmg; else if (by && by.ai && by.team === 0) d *= .8;
   p.lastHit = by; p.lastHitT = game.time; if (p === player) { shake = Math.min(1.5, shake + d * .05); redT = Math.min(1, redT + d * .03); Sound.thud(); }
   const was = level(p.dam[part]); p.dam[part] = part === 'cock' ? 1 : Math.min(1, p.dam[part] + d / (p.spec.hp * TOUGH[part])); if (p.dam[part] >= 1) return killPlane(p, by, how, part);
   if (p === player && was < 3 && level(p.dam[part]) === 3) note(PARTS[part] + ' is about to fail', 1);
@@ -680,6 +688,7 @@ function killPlane(p, by, how, part = 'body') {
   if (side) tearOff(p, side); p.burst = !pilot && p !== player && (how === 'missile' || Math.random() < (side ? .1 : .5)); if (!pilot) explode(p.pos, p.vel, p.burst ? 1.4 : .7); if (p.burst) p.g.visible = false;
   else if (!pilot && (Math.random() < .7 || p === player)) { const c = chutes.find(c => !c.on); if (c) { c.on = true; c.t = -1.2; c.vel = p.vel.clone().multiplyScalar(.4).add(new V3(0, 25, 0)); c.m.position.copy(p.pos); } }
   if (p === player) note(how === 'missile' ? 'Hit by a missile' : pilot ? 'Pilot killed' : side ? PARTS[side] + ' torn off' : how === 'guns' ? 'Fuselage destroyed' : 'Aircraft lost', 1);
+  if (p === player) net.send({ k: 'x', how, part, by: !!(by && by.net) });
   onKill(p, by, how, part);
 }
 function updateWrecks(dt) {
@@ -820,9 +829,9 @@ function spawnPlayer(pos, dir) { const p = new Plane(choice.plane, 0, pos, dir, 
 function clearWorld() { for (const p of planes) scene.remove(p.g); for (const d of debris) scene.remove(d.m); debris.length = 0; planes = []; player = null; for (const m of missiles) { m.on = false; m.mesh.visible = false; } for (const f of flares) f.on = false; for (const c of chutes) { c.on = false; c.m.visible = false; } B.life.fill(0); bulletMesh.count = 0; smoke.clear(); fire.clear(); notes = []; feed = []; for (const k in warn) warn[k] = false; }
 function startGame() {
   clearWorld(); if (preview) { scene.remove(preview.g); preview = null; } Sound.init(); for (const id of ['menu', 'pause', 'over', 'help']) $(id).hidden = true; document.body.classList.add('playing');
-  Object.assign(game, { time: 0, mode: choice.mode, diff: DIFFS[choice.diff], wave: 0, next: 1.5, over: 0, result: '', team: [0, 0], goal: choice.size === 5 ? 10 : 6, queue: [] }); stats = { score: 0, kills: 0, streak: 0, best: 0, shots: 0, hits: 0, deaths: 0, lastKill: -99 };
+  Object.assign(game, { time: 0, mode: choice.mode === 'online' ? 'duel' : choice.mode, online: net.live, diff: DIFFS[choice.diff], wave: 0, next: 1.5, over: 0, result: '', team: [0, 0], goal: choice.size === 5 ? 10 : 6, queue: [] }); stats = { score: 0, kills: 0, streak: 0, best: 0, shots: 0, hits: 0, deaths: 0, lastKill: -99 };
   state = 'play'; grabMouse(); const jet = ROSTER[choice.plane].jet, base = new V3(0, jet ? 1300 : 900, 3000); spawnPlayer(base, new V3(0, 0, -1)); const sk = game.diff.base;
-  if (game.mode === 'duel') { const r = ROSTER[choice.foe], e = addAI(choice.foe, 1, spawnPoint(rand(.08, .2) * pick([-1, 1]), r.jet || jet ? 3200 : 2200, base.y), clamp(sk + .2, 0, .95)); player.target = e; note('Duel: ' + player.spec.name + ' against ' + e.spec.name); }
+  if (net.live) netSpawn(); else if (game.mode === 'duel') { const r = ROSTER[choice.foe], e = addAI(choice.foe, 1, spawnPoint(rand(.08, .2) * pick([-1, 1]), r.jet || jet ? 3200 : 2200, base.y), clamp(sk + .2, 0, .95)); player.target = e; note('Duel: ' + player.spec.name + ' against ' + e.spec.name); }
   if (game.mode === 'team') { const pool = jet ? JETS : PROPS; for (let i = 1; i < choice.size; i++) addAI(pick(pool), 0, new V3(base.x + (i % 2 ? 1 : -1) * 90 * Math.ceil(i / 2), base.y + 25 * i, base.z + 70 * i), .55, CALLS[i]); for (let i = 0; i < choice.size; i++) { const p = spawnPoint((i - choice.size / 2) * .06, jet ? 4200 : 3000, base.y + i * 30); addAI(pick(pool), 1, p, clamp(sk + .1, 0, .9)); } note('First team to ' + game.goal + ' kills wins'); }
   last = performance.now();
 }
@@ -859,12 +868,13 @@ function updateWarnings(p) {
 }
 function simulate(dt) {
   game.time += dt; if (player.alive) { playerInput(player, dt); autoTarget(); }
-  for (const p of planes) if (p.alive && p.ai) aiFly(p, dt); const h = dt / 2; for (const p of [...planes]) { for (let k = 0; k < 2 && p.alive; k++) p.step(h); if (!p.alive) continue; if (groundCheck(p)) { killPlane(p, null, 'hit the ' + (groundH(p.pos.x, p.pos.z) > 0 ? 'ground' : 'sea')); p.g.visible = false; p.burst = true; continue; } updateLock(p, dt); fireGuns(p, dt); p.g.position.copy(p.pos); p.g.quaternion.copy(p.q); animateModel(p, dt); planeEffects(p, dt); }
+  for (const p of planes) if (p.alive && p.ai) aiFly(p, dt); const h = dt / 2; for (const p of [...planes]) { if (p.net) netStep(p, dt); else for (let k = 0; k < 2 && p.alive; k++) p.step(h); if (!p.alive) continue; if (!p.net && groundCheck(p)) { killPlane(p, null, 'hit the ' + (groundH(p.pos.x, p.pos.z) > 0 ? 'ground' : 'sea')); p.g.visible = false; p.burst = true; continue; } updateLock(p, dt); fireGuns(p, dt); p.g.position.copy(p.pos); p.g.quaternion.copy(p.q); animateModel(p, dt); planeEffects(p, dt); }
   updateBullets(dt); updateMissiles(dt); collisions(); updateWrecks(dt); smoke.update(dt); fire.update(dt); if (player.alive) { updateWarnings(player); const n = player.n;
     blackout = clamp(blackout + (n > 6.3 ? (n - 6.3) * .11 : n < -2 ? .12 : -.45) * dt, 0, .85); } else for (const k in warn) warn[k] = false;
-  hitT -= dt; shake *= 1 - 4 * dt; redT = Math.max(0, redT - dt * .9); for (const n of notes) n.t -= dt; notes = notes.filter(n => n.t > 0); for (const f of feed) f.t -= dt; feed = feed.filter(f => f.t > 0); runMode(dt);
+  hitT -= dt; shake *= 1 - 4 * dt; redT = Math.max(0, redT - dt * .9); for (const n of notes) n.t -= dt; notes = notes.filter(n => n.t > 0); for (const f of feed) f.t -= dt; feed = feed.filter(f => f.t > 0); netTick(dt); runMode(dt);
 }
-function pauseGame() { if (state !== 'play') return; state = 'pause'; $('pause').hidden = false; document.body.classList.remove('playing'); Sound.quiet(); mouse.fire = false; freeMouse(); $('pResume').focus(); }
+function pauseGame() { if (state !== 'play') return; state = 'pause'; $('pause').hidden = false; document.body.classList.remove('playing'); Sound.quiet(); mouse.fire = false; freeMouse();
+  $('pTitle').textContent = net.live ? 'Match still running' : 'Paused'; $('pRestart').hidden = net.live; if (net.live) { for (const k in key) key[k] = false; mouse.dx = mouse.dy = 0; mouse.x = innerWidth / 2; mouse.y = innerHeight / 2; } $('pResume').focus(); }      // online there is no pause: the plane flies straight on
 function resume() { state = 'play'; $('pause').hidden = $('help').hidden = true; document.body.classList.add('playing'); last = performance.now(); document.activeElement.blur(); grabMouse(); }
 function toggleHelp() { const h = $('help'); if (h.hidden) { if (state === 'play') { pauseGame(); helpFrom = 'play'; } else helpFrom = ''; h.hidden = false; } else { h.hidden = true; if (helpFrom === 'play') resume(); } }
 let helpFrom = '';
@@ -873,9 +883,78 @@ function showResults() {
   state = 'over'; freeMouse(); document.body.classList.remove('playing'); Sound.quiet(); let best = 0; const k = 'merge-best'; try { best = +localStorage.getItem(k) || 0; if (game.mode === 'free' && stats.score > best) { localStorage.setItem(k, stats.score); } } catch (e) {}
   $('oTitle').textContent = game.result; const m = Math.floor(game.time / 60), s = String(Math.floor(game.time % 60)).padStart(2, '0');
   $('oTable').innerHTML = rows([['Score', stats.score], ...(game.mode === 'free' ? [['Best score', Math.max(best, stats.score)], ['Wave reached', game.wave]] : []), ...(game.mode === 'team' ? [['Team kills', game.team[0] + ' to ' + game.team[1]], ['Times shot down', stats.deaths]] : []), ['Your kills', stats.kills], ['Best streak', stats.best], ['Gun accuracy', stats.shots ? Math.round(stats.hits / stats.shots * 100) + '%' : 'No shots'], ['Time', m + ':' + s]]);
-  $('over').hidden = false; $('oAgain').focus();
+  $('over').hidden = false; const a = $('oAgain'); a.textContent = game.online ? 'Rematch' : 'Fly again'; a.disabled = false; a.hidden = game.online && !net.live; (a.hidden ? $('oMenu') : a).focus(); if (net.foeReady) a.textContent = 'Rematch (opponent is ready)';
 }
-function toMenu() { clearWorld(); state = 'menu'; for (const id of ['pause', 'over', 'help']) $(id).hidden = true; $('menu').hidden = false; document.body.classList.remove('playing'); Sound.quiet(); showPlane(); }
+function toMenu() { netClose(); clearWorld(); state = 'menu'; for (const id of ['pause', 'over', 'help']) $(id).hidden = true; $('menu').hidden = false; document.body.classList.remove('playing'); Sound.quiet(); showPlane(); }
+
+// --- ONLINE 1v1. The browsers talk directly over WebRTC; PeerJS's free public server only introduces them by match code.
+// Each player flies their own plane and keeps its damage. The shooter decides hits, so what you see is what you hit.
+// shortcut: hits are trusted, so a cheater could fake them; move the game to a server if strangers play for anything that matters.
+const NET_V = 1, PEER_ID = 'the-merge-1v1-', net = { live: false, host: false, peer: null, conn: null, foe: null, snap: null, plane: '', foePlane: '', ready: false, foeReady: false, last: 0, lat: 0, ids: 0, wait: 0, tok: 0, applying: false,
+  send(m) { const c = this.conn; if (c && c.open && !(m.k === 's' && c.dataChannel.bufferedAmount > 65536)) c.send(m); } };
+const netSay = (t, code = '') => { $('nStat').textContent = t; $('nShow').textContent = code; $('nShow').hidden = !code; };
+let peerLib = null;
+function loadPeer() {
+  return peerLib = peerLib || new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js'; s.integrity = 'sha512-XEKeWX+mI3Ov+tg2evDlVQFzVOIp4T8J3cNcCEPaEUGpxJV3eZaN8rHuvnFPvQpGJBHPmrozJDMpm2xcDvtmyQ=='; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = () => { peerLib = null; s.remove(); no(); }; document.head.append(s); });
+}
+function netClose() { net.tok++; const p = net.peer; net.live = net.ready = net.foeReady = false; net.conn = net.peer = net.foe = net.snap = null; if (p) p.destroy(); netSay(''); }
+function netFail(text) { netClose(); netSay(text); }
+async function netOpen(code) {                       // no code: host a new match; with a code: join it
+  netClose(); const tok = net.tok, mine = () => tok === net.tok; net.host = !code; netSay(code ? 'Joining…' : 'Making a code…');
+  try { await loadPeer(); } catch (e) { if (mine()) netFail('Could not load the online part. Check your connection and try again.'); return; } if (!mine()) return;
+  const fresh = [...crypto.getRandomValues(new Uint8Array(5))].map(n => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[n % 31]).join(''), peer = net.peer = code ? new Peer() : new Peer(PEER_ID + fresh);
+  const meet = c => {
+    c.on('open', () => { if (!mine() || net.conn) return c.close(); net.conn = c; net.last = performance.now(); peer.disconnect(); net.plane = choice.plane; net.send({ k: 'hi', v: NET_V, plane: net.plane }); });      // one opponent only, and the code stops working
+    c.on('data', m => { if (mine() && c === net.conn) { net.last = performance.now(); netGot(m); } }); c.on('close', () => { if (mine() && c === net.conn) netLost(); });
+  };
+  peer.on('open', () => { if (!mine() || net.conn) return; if (code) { meet(peer.connect(PEER_ID + code, { reliable: true, serialization: 'json' })); setTimeout(() => { if (mine() && !net.conn) netFail('Could not connect. One of your networks may be blocking direct connections.'); }, 20000); } else netSay('Send this code to your opponent. The match starts when they join. Keep this tab open.', fresh); });
+  peer.on('connection', c => { if (mine() && net.host) meet(c); });
+  peer.on('error', e => { if (!mine() || net.conn) return; if (e.type === 'unavailable-id') netOpen(); else netFail(e.type === 'peer-unavailable' ? 'No match with that code. Check it, or ask for a new one.' : 'Could not reach the match server. Try again in a moment.'); });
+}
+function netLost() {
+  const t = 'Your opponent left'; netFail(t); if (state === 'over') { $('oAgain').disabled = true; $('oAgain').textContent = t; }
+  else if (state !== 'menu') { const i = planes.findIndex(p => p.net && p.alive); if (i >= 0) removePlane(planes[i], i); finish(t, 2.5); if (state === 'pause') $('pTitle').textContent = t; }
+}
+function netStart() { net.ready = net.foeReady = false; net.live = true; choice.plane = net.plane; startGame(); }
+function netSpawn() {                                // same world for both: the host starts south, the guest north, passing to one side
+  const jet = ROSTER[net.plane].jet || ROSTER[net.foePlane].jet, gap = jet ? 3200 : 2200, at = h => { const v = new V3(h ? 0 : 320, 0, h ? 3000 : 3000 - gap); v.y = Math.max(jet ? 1300 : 900, floorH(0, 3000) + 350, floorH(320, 3000 - gap) + 350); return v; }, dir = h => new V3(0, 0, h ? -1 : 1);
+  player.pos.copy(at(net.host)); player.q.setFromAxisAngle(WORLD_UP, net.host ? 0 : Math.PI); player.vel.copy(dir(net.host)).multiplyScalar(player.spec.vmax * .68); player.axes(); resetAim(player);
+  const e = net.foe = new Plane(net.foePlane, 1, at(!net.host), dir(!net.host)); e.net = true; net.snap = null; planes.push(e); player.target = e; note('Online duel: ' + player.spec.name + ' against ' + e.spec.name);
+}
+function netTick(dt) {                               // 30 updates a second
+  if (!net.live || !player.alive || (net.wait -= dt) > 0) return; net.wait = 1 / 30; const p = player, f = (n, k = 1e3) => Math.round(n * k) / k;
+  net.send({ k: 's', s: [...p.pos.toArray().map(n => f(n)), ...p.q.toArray().map(n => f(n, 1e5)), ...p.vel.toArray().map(n => f(n)), ...p.acc.toArray().map(n => f(n)), ...p.w.toArray().map(n => f(n)), f(p.throttle), f(p.n), (p.firing ? 1 : 0) | (p.flaps ? 2 : 0) | (p.brake ? 4 : 0) | (p.gear ? 8 : 0) | (p.stalled ? 16 : 0), f(p.dam.body), f(p.dam.left), f(p.dam.right)] });
+}
+function netStep(p, dt) {                            // carry the last update forward by its age, and ease towards that
+  const s = net.snap; if (!s) { p.pos.addScaledVector(p.vel, dt); return; } const a = clamp((performance.now() - s.t) / 1000, 0, 1.5), b = Math.min(a, .3), k = 1 - Math.exp(-dt * 12);
+  p.acc.copy(s.acc); p.vel.copy(s.vel).addScaledVector(s.acc, b); p.pos.addScaledVector(p.vel, dt); _v.copy(s.pos).addScaledVector(s.vel, a).addScaledVector(s.acc, b * b / 2); if (p.pos.distanceToSquared(_v) > 9e4) p.pos.copy(_v); else p.pos.lerp(_v, k);
+  _q2.set(s.w.x * b / 2, s.w.y * b / 2, s.w.z * b / 2, 1); _q.copy(s.q).multiply(_q2).normalize(); p.q.slerp(_q, k); p.axes(); p.speed = p.vel.length(); p.age += dt;
+  const mv = (c, t, r) => c + clamp(t - c, -r * dt, r * dt); p.flapPos = mv(p.flapPos, p.flaps ? 1 : 0, 1.2); p.brakePos = mv(p.brakePos, p.brake ? 1 : 0, 3); p.gearPos = mv(p.gearPos, p.gear ? 1 : 0, .8);
+}
+const nums = (a, n) => Array.isArray(a) && a.length === n && a.every(x => Number.isFinite(x) && Math.abs(x) < 1e6), has = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+function netGot(m) {                                 // everything here comes from someone else's browser: check it before using it
+  if (!m || typeof m !== 'object') return; const e = net.foe, shot = id => missiles.find(x => x.on && x.owner === e && x.id === id);
+  if (m.k === 'p') return net.send({ k: 'q', t: m.t }); if (m.k === 'q') { const t = performance.now() - m.t; if (t >= 0 && t < 5000) net.lat += (Math.min(t / 2, 300) - net.lat) * (net.lat ? .3 : 1); return; }
+  if (m.k === 'hi') { if (net.live) return; if (m.v !== NET_V || !has(ROSTER, m.plane)) return netFail('You and your opponent have different versions. Both refresh the page, then try again.'); net.foePlane = m.plane; return netStart(); }
+  if (!net.live || !e) return;
+  if (m.k === 'again') { net.foeReady = true; if (net.ready) netStart(); else if (state === 'over') $('oAgain').textContent = 'Rematch (opponent is ready)'; return; }
+  if (state !== 'play' && state !== 'pause') return;
+  if (m.k === 's' && nums(m.s, 22)) { const s = m.s, v = i => new V3(s[i], s[i + 1], s[i + 2]), f = s[18]; if (!e.alive) return; net.snap = { t: performance.now() - net.lat, pos: v(0), q: new Q4(s[3], s[4], s[5], s[6]).normalize(), vel: v(7), acc: v(10), w: v(13) };
+    e.throttle = clamp(s[16], 0, 1); e.n = s[17]; e.trigger = !!(f & 1); e.flaps = !!(f & 2); e.brake = !!(f & 4); e.gear = !!(f & 8); e.stalled = !!(f & 16); e.ammo = 999; ['body', 'left', 'right'].forEach((k, i) => e.dam[k] = clamp(s[19 + i], 0, 1)); }
+  else if (m.k === 'h' && m.d > 0 && m.d <= 200 && has(PARTS, m.part) && (m.how === 'guns' || m.how === 'rocket')) { net.applying = true; damage(player, m.d, e, m.how, m.part); net.applying = false; }
+  else if (m.k === 'k') killPlane(player, e, 'missile');
+  else if (m.k === 'x' && has(PARTS, m.part)) killPlane(e, m.by ? player : null, ['guns', 'rocket', 'missile', 'collision', 'hit the sea', 'hit the ground', 'broke up in a dive'].includes(m.how) ? m.how : 'rocket', m.part);
+  else if (m.k === 'f' && e.alive) { e.flareT = 0; e.flares = 9; dropFlares(e); }
+  else if (m.k === 'l' && nums(m.p, 3) && nums(m.v, 3) && e.alive) { const ir = m.kind === 'ir', x = launch(e, ir ? player : null, ir ? 'ir' : 'rocket'); if (x) { x.id = m.id; x.pos.fromArray(m.p); x.vel.fromArray(m.v); x.dir.copy(x.vel).normalize(); if (ir) note('Missile launch! Break and press X', 1); } }
+  else if (m.k === 'd') { const x = shot(m.id); if (x) { x.flare = flares.find(f => f.on) || null; if (!x.flare) x.target = null; note('Missile decoyed'); } }
+  else if (m.k === 'e') { const x = shot(m.id); if (x) { x.on = false; x.mesh.visible = false; explode(x.pos, null, .6); } }
+}
+setInterval(() => {                                  // keeps flying when the tab is hidden or covered, where animation frames stop
+  if (!net.conn) return; const now = performance.now(), gap = now - last, on = () => net.live && (state === 'play' || state === 'pause'); net.send({ k: 'p', t: now }); if (now - net.last > 12000) return netLost();
+  if (gap > 500 && on()) { last = now; for (let i = Math.min(gap * .06, 120); i > 0 && on(); i--) simulate(1 / 60); }
+}, 1000);
+addEventListener('pagehide', netClose);
+$('nHost').onclick = () => netOpen(); $('nForm').onsubmit = e => { e.preventDefault(); const c = $('nCode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c) netOpen(c); else netSay('Type the code your opponent sent you.'); };
 
 /* ======================================================================
    12. CAMERA AND COCKPIT
@@ -1006,12 +1085,13 @@ function drawWarnings(p, mx, my) {
 function group(id, items, field, then) { const el = $(id); for (const [v, label, sub] of items) { const b = document.createElement('button'); b.dataset.v = v; b.innerHTML = sub ? `<b>${label}</b><span>${sub}</span>` : label; b.onclick = () => { choice[field] = v; syncMenu(); if (then) then(); }; el.append(b); } el.dataset.f = field; }
 function syncMenu() {
   for (const id of ['mMode', 'mSize', 'mFoe', 'mProp', 'mJet', 'mDiff']) for (const b of $(id).children) b.setAttribute('aria-pressed', String(choice[$(id).dataset.f]) === b.dataset.v);
-  $('optSize').hidden = choice.mode !== 'team'; $('optFoe').hidden = choice.mode !== 'duel'; const s = ROSTER[choice.plane]; $('sName').textContent = s.name; $('sDesc').textContent = s.desc;
+  $('optSize').hidden = choice.mode !== 'team'; const on = choice.mode === 'online'; $('optNet').hidden = !on; $('launch').hidden = on; if (!on && net.peer) netClose(); $('optFoe').hidden = choice.mode !== 'duel'; const s = ROSTER[choice.plane]; $('sName').textContent = s.name; $('sDesc').textContent = s.desc;
   $('sTable').innerHTML = rows([['Top speed', Math.round(s.vmax * MS2KMH) + ' km/h'], ['Thrust to weight', (s.thrust / G).toFixed(2)], ['Best turn rate', Math.round(s.turn) + '°/s'], ['Best turn speed', Math.round(s.corner * MS2KMH) + ' km/h'], ['Stall speed', Math.round(s.vs * MS2KMH) + ' km/h'], ['Toughness', s.hp], ['Guns', s.guns], ['Damage per round', s.dmg], ['Rounds per minute', (s.guns * s.rof * 60).toLocaleString()], ['Ammo', s.ammo.toLocaleString()], s.rockets ? ['Rockets', s.rockets] : ['IR missiles', s.msl || 'None'], ['Flares', s.flares]]);
 }
 const roster = k => k.map(k => [k, ROSTER[k].name, ROSTER[k].desc]);
-group('mMode', [['free', 'Free dogfight'], ['duel', 'Arena duel'], ['team', 'Team battle']], 'mode'); group('mSize', [[3, '3 against 3'], [5, '5 against 5']], 'size'); group('mFoe', Object.keys(ROSTER).map(k => [k, ROSTER[k].name]), 'foe'); group('mProp', roster(PROPS), 'plane', showPlane); group('mJet', roster(JETS), 'plane', showPlane); group('mDiff', Object.keys(DIFFS).map(k => [k, k]), 'diff');
-$('launch').onclick = $('oAgain').onclick = $('pRestart').onclick = () => { document.activeElement.blur(); startGame(); };
+group('mMode', [['free', 'Free dogfight'], ['duel', 'Arena duel'], ['team', 'Team battle'], ['online', 'Online 1v1']], 'mode'); group('mSize', [[3, '3 against 3'], [5, '5 against 5']], 'size'); group('mFoe', Object.keys(ROSTER).map(k => [k, ROSTER[k].name]), 'foe'); group('mProp', roster(PROPS), 'plane', showPlane); group('mJet', roster(JETS), 'plane', showPlane); group('mDiff', Object.keys(DIFFS).map(k => [k, k]), 'diff');
+$('launch').onclick = $('pRestart').onclick = () => { document.activeElement.blur(); startGame(); };
+$('oAgain').onclick = e => { if (!net.live) { e.target.blur(); return startGame(); } net.ready = true; net.send({ k: 'again' }); if (net.foeReady) netStart(); else { e.target.disabled = true; e.target.textContent = 'Waiting for your opponent…'; } };
 $('pResume').onclick = resume; $('pMenu').onclick = $('oMenu').onclick = toMenu; $('bHelp').onclick = $('pHelp').onclick = $('hClose').onclick = toggleHelp; $('bMute').onclick = $('pMute').onclick = () => setMute(!Sound.muted);
 $('bFull').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else { await document.documentElement.requestFullscreen(); if (navigator.keyboard && navigator.keyboard.lock) await navigator.keyboard.lock(['KeyW', 'KeyT', 'KeyQ', 'KeyR']); } } catch (e) {} };
 document.addEventListener('fullscreenchange', () => $('bFull').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen');
@@ -1030,7 +1110,7 @@ function render() {
 }
 function frame(now) {
   requestAnimationFrame(frame); const raw = (now - last) / 1000, dt = clamp(raw, 0, .05); last = now; ocean.uniforms.t.value += dt;
-  if (state === 'menu') menuCamera(now / 1000, dt); else if (state === 'play') { simulate(dt); updateCamera(dt); Sound.frame(player); }
+  if (state === 'menu') menuCamera(now / 1000, dt); else if (state === 'play' || (state === 'pause' && net.live)) { simulate(dt); updateCamera(dt); Sound.frame(player); }
   // lower the render resolution if the frame rate stays under about 45
   if (state === 'play' && raw < .2) { slow = clamp(slow + (raw > .022 ? 1 : -1), 0, 120); if (slow >= 60 && quality > .75) { quality -= .25; slow = 0; resize(); } }
   render();
