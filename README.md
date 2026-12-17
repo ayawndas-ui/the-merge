@@ -27,6 +27,7 @@ There is no health bar. Each plane has a fuselage, two wings and a cockpit, show
 | Shift / Ctrl | Throttle up / down | R | Next target |
 | Wheel, Z | Throttle without Ctrl | F / G / T | Flaps / gear / airbrake |
 | V | Chase / cockpit view | P / M / H | Pause / mute / help |
+| Hold U | Watch your missile fly | | |
 
 Keys override the mouse while you hold them. The game captures the pointer in flight; Esc releases it and pauses.
 
